@@ -1,7 +1,7 @@
 # Pi-hole LCD dashboards
 
 Live Pi-hole stats on a 3.5" 480×320 SPI screen (the common ILI9486 "LCD35" boards
-that plug onto the Pi's GPIO header), with a small web page to pick from 57 designs
+that plug onto the Pi's GPIO header), with a small web page to pick from 62 designs
 or draw your own in a built-in screen editor.
 
 ## Install

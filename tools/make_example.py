@@ -14,7 +14,8 @@ Run this on any machine: it never touches a screen or a real Pi-hole.
 
 Sample data (the same every run, apart from the clock):
   - a temporary Pi-hole database with 7 days of queries (~24% blocked,
-    quiet nights, busy evenings), 14 clients with hostnames, lifetime counters
+    quiet nights, busy evenings), a few domains first seen today, 14 clients with
+    hostnames, lifetime counters
   - hostname "pihole", IP 192.168.1.53, CPU 23%, memory 38%, disk 41%, 52.4 °C,
     uptime 12d 7h 43m
 """
@@ -88,6 +89,16 @@ def build_db(path, seed=42):
         vol = rnd.uniform(0.85, 1.15) * (1.2 if time.localtime(lo).tm_wday >= 5 else 1)
         for _ in range(int(30000 * vol)):
             add(sample_ts(lo, hi))
+    # a few domains seen for the first time today (for "new domains" views)
+    midnight = int(time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1)))
+    fresh = [("api.newsapp.io", 2), ("cdn.fontcloud.net", 2), ("tracker.adnxs-cdn.com", 1),
+             ("updates.smartplug.local", 2), ("metrics.tvvendor.com", 1), ("weather.example.org", 2),
+             ("img.shopfront.co", 2), ("beacon.promo-stats.net", 1)]
+    if now - 300 > midnight:
+        for d, status in fresh:
+            for _ in range(rnd.randint(2, 40)):
+                rows.append((rnd.randint(midnight, now - 300), 1, status, d, rnd.choices(clients, weights=client_w)[0],
+                             None, 4, rnd.uniform(0.002, 0.06)))
     for i, d in enumerate(reversed(blocked[:7])): # a known, varied "latest blocked" list
         rows.append((now - 60 + i * 5, 1, 1, d, clients[0], None, 4, 0.004))
 

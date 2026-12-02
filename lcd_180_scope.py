@@ -203,7 +203,7 @@ def draw_screen(stats):
     trace(draw, q, scale, CH1)
     text(draw, X0 + 6, Y0 + 4, "CH1 QUERIES", CH1, font_label)
     text(draw, X0 + 16 + text_w(draw, "CH1 QUERIES", font_label), Y0 + 4, "CH2 BLOCKED", CH2, font_label)
-    text_right(draw, X1 - 6, Y0 + 4, "-60 min  →  now", GRIDC, font_label)
+    text_right(draw, X1 - 6, Y0 + 4, "-60 min  to  now", GRIDC, font_label)
 
     # side controls
     sx = X1 + 14
