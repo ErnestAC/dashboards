@@ -1,7 +1,7 @@
 # Pi-hole LCD dashboards
 
 Live Pi-hole stats on a 3.5" 480×320 SPI screen (the common ILI9486 "LCD35" boards
-that plug onto the Pi's GPIO header), with a small web page to pick from 48 designs
+that plug onto the Pi's GPIO header), with a small web page to pick from 53 designs
 or draw your own in a built-in screen editor.
 
 ## Install
@@ -47,12 +47,18 @@ If you've already set the screen up yourself (for example with the maker's
 ## Design your own screens
 
 On the web page, click **+ New screen** under *My screens*. The editor opens with a
-starter layout you can change or clear:
+gallery of templates (Overview, Big number, System gauges, Clock, Dial, Top lists,
+Terminal, Paper, or Blank); pick one as a starting point. **Templates** in the editor's
+top bar brings the gallery back (Undo restores what you had).
 
-- **Add** text, boxes, bars, rings, a 24-hour chart and lists with the buttons on the left.
+- **Add** with the buttons on the left:
+  - *text and shapes*: text (six fonts), boxes, circles and ovals, solid or dashed lines;
+  - *live data*: bars, segmented meters, rings, half or three-quarter gauges, a 24-hour
+    bar chart, a 24-hour line chart, top/latest lists (optionally numbered) and an analog clock.
 - **Drag** to move, drag a handle to resize, arrow keys nudge (Shift for 10 px).
 - **Text** can include live values: pick one from *Insert a live value…* or type
-  `{time}`, `{blocked_pct}`, `{queries}`, `{temp}`, `{last_blocked}` and so on.
+  `{time}`, `{day}`, `{blocked_pct}`, `{queries}`, `{queries_hour}`, `{temp}`, `{load}`,
+  `{last_blocked}` and so on.
 - **Ctrl+Z** undoes, **Ctrl+D** duplicates, **Delete** removes, **Ctrl+S** saves.
 
 What you see is what the LCD shows: the editor draws at the screen's 480×320 with

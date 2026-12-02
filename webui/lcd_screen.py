@@ -157,19 +157,26 @@ def values():
     disk = psutil.disk_usage("/").percent if psutil else 0.0
     temp = get_temp()
     pct = st["blocked"] / st["total"] * 100 if st and st["total"] else 0.0
+    try:
+        load = f"{os.getloadavg()[0]:.2f}"
+    except OSError:
+        load = "—"
     text = {
-        "time": now.strftime("%H:%M"), "date": now.strftime("%a %d %b"),
+        "time": now.strftime("%H:%M"), "date": now.strftime("%a %d %b"), "day": now.strftime("%A"),
         "host": socket.gethostname(), "ip": get_ip(),
         "queries": f"{st['total']:,}" if st else "—",
         "blocked": f"{st['blocked']:,}" if st else "—",
         "allowed": f"{st['total'] - st['blocked']:,}" if st else "—",
         "blocked_pct": f"{pct:.1f}%" if st else "—",
+        "allowed_pct": f"{100 - pct:.1f}%" if st and st["total"] else "—",
         "clients": f"{st['clients']}" if st else "—",
+        "queries_hour": f"{get_hourly()[-1][0]:,}",
         "last_blocked": st["last_blocked"] if st else "—",
         "cpu": f"{cpu:.0f}%", "mem": f"{mem:.0f}%", "disk": f"{disk:.0f}%",
-        "temp": f"{temp:.0f}°C", "uptime": get_uptime(),
+        "temp": f"{temp:.0f}°C", "uptime": get_uptime(), "load": load,
     }
-    percent = {"blocked_pct": pct, "cpu": cpu, "mem": mem, "disk": disk,
+    percent = {"blocked_pct": pct, "allowed_pct": 100 - pct if st and st["total"] else 0.0,
+               "cpu": cpu, "mem": mem, "disk": disk,
                "temp": max(0.0, min(100.0, temp / 85 * 100))}
     return text, percent
 
@@ -216,6 +223,42 @@ def rounded(draw, x, y, w, h, r, fill=None, outline=None, width=0):
         draw.rounded_rectangle(box, radius=r, fill=fill, outline=outline, width=width)
     else:
         draw.rectangle(box, fill=fill, outline=outline, width=width)
+
+
+def series(hours, kind):
+    """One number per hour for a line chart."""
+    if kind == "blocked":
+        return [b for _, b in hours]
+    if kind == "allowed":
+        return [n - b for n, b in hours]
+    if kind == "pct":
+        return [b / n * 100 if n else 0 for n, b in hours]
+    return [n for n, _ in hours]
+
+
+def dashes(x0, y0, x1, y1, dash):
+    """The pieces of a line from (x0, y0) to (x1, y1): the whole line when dash is 0."""
+    length = math.hypot(x1 - x0, y1 - y0)
+    if not dash or length <= dash:
+        return [(x0, y0, x1, y1)]
+    ux, uy = (x1 - x0) / length, (y1 - y0) / length
+    out, t = [], 0.0
+    while t < length:
+        e = min(t + dash, length)
+        out.append((x0 + ux * t, y0 + uy * t, x0 + ux * e, y0 + uy * e))
+        t += 2 * dash
+    return out
+
+
+def gauge_geometry(x, y, ww, hh, style):
+    """(centre x, centre y, radius, start angle, sweep) for a gauge; angles in degrees,
+    clockwise from 3 o'clock, as both PIL and the canvas measure them."""
+    if style == "wide":                       # 270°, open at the bottom
+        k = 1 + math.sqrt(0.5)                # height in radii
+        r = min(ww / 2, hh / k)
+        return x + ww / 2, y + (hh - r * k) / 2 + r, r, 135.0, 270.0
+    r = min(ww / 2, hh)                       # 180°, flat side down
+    return x + ww / 2, y + (hh - r) / 2 + r, r, 180.0, 180.0
 
 
 def draw_widget(draw, w, text_vals, pct_vals):
@@ -271,7 +314,90 @@ def draw_widget(draw, w, text_vals, pct_vals):
                 c = f"{count:,}"
                 draw.text((x + ww, ly), c, fill=rgb(w["color2"]), font=f, anchor="ra")
                 room = ww - f.getlength(c) - 8
+            if w["numbered"]:
+                label = f"{i + 1}. {label}"
             draw.text((x, ly), fit(str(label), f, room), fill=rgb(w["color"]), font=f, anchor="la")
+    elif t == "line":
+        th, d = w["thickness"], w["direction"]
+        if d in ("horizontal", "vertical"):   # straight lines are rectangles: exact on both sides
+            if d == "horizontal":
+                ly = y + (hh - th) // 2
+                pieces = [(a, ly, b - a, th) for a, _, b, _ in dashes(x, 0, x + ww, 0, w["dash"])]
+            else:
+                lx = x + (ww - th) // 2
+                pieces = [(lx, a, th, b - a) for _, a, _, b in dashes(0, y, 0, y + hh, w["dash"])]
+            for px, py, pw, ph in pieces:
+                px0, py0 = rnd(px), rnd(py)
+                pw, ph = rnd(px + pw) - px0, rnd(py + ph) - py0
+                if pw > 0 and ph > 0:
+                    draw.rectangle((px0, py0, px0 + pw - 1, py0 + ph - 1), fill=rgb(w["color"]))
+        else:
+            y0, y1 = (y, y + hh) if d == "down" else (y + hh, y)
+            for a, b, c, e in dashes(x, y0, x + ww, y1, w["dash"]):
+                draw.line((a, b, c, e), fill=rgb(w["color"]), width=th)
+    elif t == "ellipse":
+        ow = w["outline_w"]
+        draw.ellipse((x, y, x + ww - 1, y + hh - 1), fill=rgb(w["color"]) if w["filled"] else None,
+                     outline=rgb(w["outline"]) if ow else None, width=ow)
+    elif t == "gauge":
+        cx, cy, r, start, sweep = gauge_geometry(x, y, ww, hh, w["style"])
+        if r < 2:
+            return
+        th = max(1, min(w["thickness"], int(r)))
+        box = (rnd(cx - r), rnd(cy - r), rnd(cx + r) - 1, rnd(cy + r) - 1)
+        draw.arc(box, start, start + sweep, fill=rgb(w["track"]), width=th)
+        part = sweep * max(0.0, min(100.0, pct_vals[w["metric"]])) / 100
+        if part > 0:
+            draw.arc(box, start, start + part, fill=rgb(w["color"]), width=th)
+        if w["show_value"]:
+            size = max(6, rnd(r * (0.36 if w["style"] == "half" else 0.42)))
+            by = cy - r * 0.05 if w["style"] == "half" else cy + size * 0.35
+            draw.text((cx, by), text_vals.get(w["metric"], ""), fill=rgb(w["text_color"]),
+                      font=font("sans", size), anchor="ms")
+    elif t == "meter":
+        n, gap = w["segments"], w["gap"]
+        lit = rnd(n * max(0.0, min(100.0, pct_vals[w["metric"]])) / 100)
+        span = hh if w["vertical"] else ww
+        seg = (span - gap * (n - 1)) / n
+        for i in range(n):
+            a, b = rnd(i * (seg + gap)), rnd(i * (seg + gap) + seg) - 1
+            if b < a:
+                continue
+            col = w["track"] if i >= lit else w["color2"] if (i + 1) * 100 > w["hot_at"] * n else w["color"]
+            if w["vertical"]:
+                draw.rectangle((x, y + hh - 1 - b, x + ww - 1, y + hh - 1 - a), fill=rgb(col))
+            else:
+                draw.rectangle((x + a, y, x + b, y + hh - 1), fill=rgb(col))
+    elif t == "spark":
+        vals = series(get_hourly(), w["series"])
+        th = w["thickness"]
+        top = max(vals) or 1
+        usable = max(1, hh - th)
+        pts = [(x + i * (ww - 1) / 23, y + th / 2 + (1 - v / top) * usable) for i, v in enumerate(vals)]
+        if w["filled"]:
+            draw.polygon(pts + [(x + ww - 1, y + hh - 1), (x, y + hh - 1)], fill=rgb(w["fill"]))
+        draw.line(pts, fill=rgb(w["color"]), width=th, joint="curve")
+    elif t == "clock":
+        side = min(ww, hh)
+        r = side / 2
+        cx, cy = x + ww / 2, y + hh / 2
+        draw.ellipse((rnd(cx - r), rnd(cy - r), rnd(cx + r) - 1, rnd(cy + r) - 1), fill=rgb(w["face"]))
+        for i in range(12):
+            a = math.radians(i * 30)
+            major = i % 3 == 0
+            r0 = r * (0.72 if major else 0.8)
+            draw.line((cx + math.sin(a) * r0, cy - math.cos(a) * r0,
+                       cx + math.sin(a) * r * 0.9, cy - math.cos(a) * r * 0.9),
+                      fill=rgb(w["ticks"]), width=max(1, rnd(side / (30 if major else 60))))
+        now = datetime.now()
+        for frac, length, width, col in ((((now.hour % 12) + now.minute / 60) / 12, 0.5, side / 18, w["hands"]),
+                                         (now.minute / 60, 0.78, side / 30, w["accent"])):
+            a = 2 * math.pi * frac
+            draw.line((cx, cy, cx + math.sin(a) * r * length, cy - math.cos(a) * r * length),
+                      fill=rgb(col), width=max(1, rnd(width)))
+        d = max(2, side / 16)
+        draw.ellipse((rnd(cx - d / 2), rnd(cy - d / 2), rnd(cx + d / 2) - 1, rnd(cy + d / 2) - 1),
+                     fill=rgb(w["hands"]))
 
 
 def render(layout):

@@ -696,7 +696,7 @@ function renderGrid() {
   const add = document.createElement("a");
   add.className = "card new"; add.href = "/editor"; add.style.textDecoration = "none";
   const t = document.createElement("div"); t.className = "thumb"; t.textContent = "+ New screen";
-  const n = document.createElement("div"); n.className = "name"; n.textContent = "Design your own";
+  const n = document.createElement("div"); n.className = "name"; n.textContent = "Design your own or start from a template";
   add.append(t, n); box.prepend(add);
 }
 

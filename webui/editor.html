@@ -57,19 +57,29 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .layers li .t{color:var(--dim);flex:none;width:56px}
 .layers li .d{overflow:hidden;text-overflow:ellipsis}
 .note{color:var(--dim);font-size:12px;margin:8px 0 0}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:20;display:flex;align-items:flex-start;
+justify-content:center;padding:40px 16px;overflow:auto}
+.sheet{background:var(--panel);border-radius:14px;padding:18px;width:100%;max-width:1040px}
+.mhead{display:flex;align-items:center;gap:10px}.mhead b{font-size:17px}
+.tplgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-top:14px}
+.tpl{padding:8px;background:var(--panel2);border:2px solid transparent;text-align:left}
+.tpl:hover{border-color:var(--blue);filter:none!important}
+.tpl canvas{width:100%;aspect-ratio:3/2;display:block;border-radius:5px;background:#000}
+.tpl span{display:block;margin:8px 2px 2px;font-size:13px}
 </style></head><body>
 <header>
  <a href="/" id="back">← Dashboards</a>
  <input id="name" maxlength="40" aria-label="Screen name" spellcheck="false">
  <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
  <button id="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
+ <button id="templates" title="Start from a ready-made layout">Templates</button>
  <span class="spacer"></span>
  <span id="msg"></span>
  <button id="save">Save</button>
  <button id="apply" class="primary">Save &amp; show on screen</button>
 </header>
 <div class="layout">
- <div class="tools" id="tools"><div class="h">Add</div></div>
+ <div class="tools" id="tools"></div>
  <div class="stagecol">
   <div class="stage" id="stage"><canvas id="cv" width="480" height="320"></canvas><div id="overlay"></div></div>
   <div class="below">
@@ -81,12 +91,22 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  </div>
  <div class="panel" id="panel"></div>
 </div>
+<div class="modal" id="tplmodal" hidden><div class="sheet" role="dialog" aria-label="Templates">
+ <div class="mhead"><b>Start from a template</b><span class="spacer"></span><button id="tplclose">Close</button></div>
+ <p class="note">Picking one replaces what's on the canvas; Undo brings it back. Everything in it can be changed.</p>
+ <div class="tplgrid" id="tplgrid"></div>
+</div></div>
 <script>
 "use strict";
 const CSRF = "__CSRF__";
 const $ = id => document.getElementById(id);
-const cv = $("cv"), ctx = cv.getContext("2d"), overlay = $("overlay");
-const NAMES = {text: "Text", rect: "Box", bar: "Bar", ring: "Ring", chart: "24 h chart", list: "List"};
+const cv = $("cv"), overlay = $("overlay");
+let ctx = cv.getContext("2d");      // swapped while template thumbnails are drawn
+const NAMES = {text: "Text", rect: "Box", ellipse: "Ellipse", line: "Line", bar: "Bar", meter: "Meter",
+               ring: "Ring", gauge: "Gauge", chart: "24 h chart", spark: "24 h line", list: "List",
+               clock: "Clock"};
+const GROUPS = [["Text & shapes", ["text", "rect", "ellipse", "line"]],
+                ["Live data", ["bar", "meter", "ring", "gauge", "chart", "spark", "list", "clock"]]];
 const HELP = {
   text: "Type text; values in {braces} are filled in live on the screen.",
   rect: "A filled panel. Put it under other items to group them.",
@@ -94,7 +114,14 @@ const HELP = {
   ring: "A ring that fills with a percentage.",
   chart: "Queries per hour for the last 24 hours, blocked part on top.",
   list: "Rows of domains or clients; the box height sets how many rows fit.",
+  ellipse: "A circle or oval, filled or as an outline. Make the box square for a circle.",
+  line: "A divider: across, down or diagonal, solid or dashed.",
+  meter: "A percentage as a row of segments, like an LED level meter.",
+  gauge: "A percentage on a half or three-quarter dial.",
+  spark: "A line through the last 24 hours, one point per hour.",
+  clock: "An analog clock with hour and minute hands.",
 };
+const BLANK = {name: "My screen", bg: "#0b0d12", widgets: []};
 let META, layout, sid = new URLSearchParams(location.search).get("id");
 let sel = -1, saved = "", snap = "", past = [], future = [], hover = -1;
 
@@ -143,6 +170,39 @@ function textAt(s, x, y, align) {   // y is the top (ascender line), like PIL's 
   const asc = m.fontBoundingBoxAscent != null ? m.fontBoundingBoxAscent : parseFloat(ctx.font) * 0.93;
   ctx.fillText(s, x, y + asc);
 }
+const pctOf = k => Math.max(0, Math.min(100, META.percents[k][1]));
+const rad = a => a * Math.PI / 180;
+function dashes(x0, y0, x1, y1, dash) {
+  const len = Math.hypot(x1 - x0, y1 - y0);
+  if (!dash || len <= dash) return [[x0, y0, x1, y1]];
+  const ux = (x1 - x0) / len, uy = (y1 - y0) / len, out = [];
+  for (let t = 0; t < len; t += 2 * dash) {
+    const e = Math.min(t + dash, len);
+    out.push([x0 + ux * t, y0 + uy * t, x0 + ux * e, y0 + uy * e]);
+  }
+  return out;
+}
+function segment(x0, y0, x1, y1, width, color) {
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = "butt";
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+}
+function gaugeGeometry(x, y, ww, hh, style) {   // [cx, cy, r, start°, sweep°], as in lcd_screen.py
+  if (style === "wide") {
+    const k = 1 + Math.sqrt(0.5), r = Math.min(ww / 2, hh / k);
+    return [x + ww / 2, y + (hh - r * k) / 2 + r, r, 135, 270];
+  }
+  const r = Math.min(ww / 2, hh);
+  return [x + ww / 2, y + (hh - r) / 2 + r, r, 180, 180];
+}
+function seriesOf(hours, kind) {
+  if (kind === "blocked") return hours.map(h => h[1]);
+  if (kind === "allowed") return hours.map(h => h[0] - h[1]);
+  if (kind === "pct") return hours.map(h => h[0] ? h[1] / h[0] * 100 : 0);
+  return hours.map(h => h[0]);
+}
+function tracePath(pts) { ctx.beginPath(); pts.forEach(([px, py], i) => i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)); }
+function sampleTime() { const m = /(\d+):(\d+)/.exec(metricText("time")) || [0, 10, 10]; return [+m[1], +m[2]]; }
+
 function drawWidget(w) {
   const {x, y, type: t} = w, ww = w.w, hh = w.h;
   if (t === "rect") {
@@ -198,16 +258,92 @@ function drawWidget(w) {
         ctx.fillStyle = w.color2; textAt(c, x + ww, ly, "right");
         room = ww - ctx.measureText(c).width - 8;
       }
-      ctx.fillStyle = w.color; textAt(fit(String(label), room), x, ly, "left");
+      ctx.fillStyle = w.color; textAt(fit((w.numbered ? `${i + 1}. ` : "") + label, room), x, ly, "left");
     });
+  } else if (t === "line") {
+    const th = w.thickness, d = w.direction;
+    if (d === "horizontal" || d === "vertical") {      // rectangles, exactly as on the LCD
+      let pieces;
+      if (d === "horizontal") {
+        const ly = y + Math.floor((hh - th) / 2);
+        pieces = dashes(x, 0, x + ww, 0, w.dash).map(([a, , b]) => [a, ly, b - a, th]);
+      } else {
+        const lx = x + Math.floor((ww - th) / 2);
+        pieces = dashes(0, y, 0, y + hh, w.dash).map(([, a, , b]) => [lx, a, th, b - a]);
+      }
+      ctx.fillStyle = w.color;
+      for (const [px, py, pw, ph] of pieces) {
+        const px0 = rnd(px), py0 = rnd(py), pw2 = rnd(px + pw) - px0, ph2 = rnd(py + ph) - py0;
+        if (pw2 > 0 && ph2 > 0) ctx.fillRect(px0, py0, pw2, ph2);
+      }
+    } else {
+      const [y0, y1] = d === "down" ? [y, y + hh] : [y + hh, y];
+      for (const [a, b, c, e] of dashes(x, y0, x + ww, y1, w.dash)) segment(a, b, c, e, th, w.color);
+    }
+  } else if (t === "ellipse") {
+    const cx = x + ww / 2, cy = y + hh / 2, ow = w.outline_w;
+    if (w.filled) { ctx.fillStyle = w.color; ctx.beginPath(); ctx.ellipse(cx, cy, ww / 2, hh / 2, 0, 0, 2 * Math.PI); ctx.fill(); }
+    if (ow) {
+      ctx.strokeStyle = w.outline; ctx.lineWidth = ow; ctx.beginPath();
+      ctx.ellipse(cx, cy, Math.max(0, ww / 2 - ow / 2), Math.max(0, hh / 2 - ow / 2), 0, 0, 2 * Math.PI); ctx.stroke();
+    }
+  } else if (t === "gauge") {
+    const [cx, cy, r, start, sweep] = gaugeGeometry(x, y, ww, hh, w.style);
+    if (r < 2) return;
+    const th = Math.max(1, Math.min(w.thickness, Math.floor(r))), rr = r - th / 2;
+    ctx.lineWidth = th; ctx.lineCap = "butt";
+    ctx.strokeStyle = w.track; ctx.beginPath(); ctx.arc(cx, cy, rr, rad(start), rad(start + sweep)); ctx.stroke();
+    const part = sweep * pctOf(w.metric) / 100;
+    if (part > 0) { ctx.strokeStyle = w.color; ctx.beginPath(); ctx.arc(cx, cy, rr, rad(start), rad(start + part)); ctx.stroke(); }
+    if (w.show_value) {
+      const size = Math.max(6, rnd(r * (w.style === "half" ? 0.36 : 0.42)));
+      ctx.font = fontCss("sans", size); ctx.fillStyle = w.text_color;
+      ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";    // PIL anchor "ms"
+      ctx.fillText(metricText(w.metric), cx, w.style === "half" ? cy - r * 0.05 : cy + size * 0.35);
+    }
+  } else if (t === "meter") {
+    const n = w.segments, gap = w.gap, lit = rnd(n * pctOf(w.metric) / 100);
+    const seg = ((w.vertical ? hh : ww) - gap * (n - 1)) / n;
+    for (let i = 0; i < n; i++) {
+      const a = rnd(i * (seg + gap)), b = rnd(i * (seg + gap) + seg) - 1;
+      if (b < a) continue;
+      ctx.fillStyle = i >= lit ? w.track : (i + 1) * 100 > w.hot_at * n ? w.color2 : w.color;
+      if (w.vertical) ctx.fillRect(x, y + hh - 1 - b, ww, b - a + 1); else ctx.fillRect(x + a, y, b - a + 1, hh);
+    }
+  } else if (t === "spark") {
+    const vals = seriesOf(META.sample.hourly, w.series), th = w.thickness;
+    const top = Math.max(...vals) || 1, usable = Math.max(1, hh - th);
+    const pts = vals.map((v, i) => [x + i * (ww - 1) / 23, y + th / 2 + (1 - v / top) * usable]);
+    if (w.filled) {
+      ctx.fillStyle = w.fill; tracePath(pts);
+      ctx.lineTo(x + ww - 1, y + hh - 1); ctx.lineTo(x, y + hh - 1); ctx.closePath(); ctx.fill();
+    }
+    ctx.strokeStyle = w.color; ctx.lineWidth = th; ctx.lineJoin = "round"; ctx.lineCap = "butt";
+    tracePath(pts); ctx.stroke();
+  } else if (t === "clock") {
+    const side = Math.min(ww, hh), r = side / 2, cx = x + ww / 2, cy = y + hh / 2;
+    ctx.fillStyle = w.face; ctx.beginPath(); ctx.arc(cx, cy, r, 0, 2 * Math.PI); ctx.fill();
+    for (let i = 0; i < 12; i++) {
+      const a = i * Math.PI / 6, major = i % 3 === 0, r0 = r * (major ? 0.72 : 0.8);
+      segment(cx + Math.sin(a) * r0, cy - Math.cos(a) * r0, cx + Math.sin(a) * r * 0.9, cy - Math.cos(a) * r * 0.9,
+              Math.max(1, rnd(side / (major ? 30 : 60))), w.ticks);
+    }
+    const [hr, mn] = sampleTime();
+    for (const [frac, len, width, col] of [[((hr % 12) + mn / 60) / 12, 0.5, side / 18, w.hands],
+                                           [mn / 60, 0.78, side / 30, w.accent]]) {
+      const a = 2 * Math.PI * frac;
+      segment(cx, cy, cx + Math.sin(a) * r * len, cy - Math.cos(a) * r * len, Math.max(1, rnd(width)), col);
+    }
+    const d = Math.max(2, side / 16);
+    ctx.fillStyle = w.hands; ctx.beginPath(); ctx.arc(cx, cy, d / 2, 0, 2 * Math.PI); ctx.fill();
   }
 }
-function draw() {
+function paint(lay) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = layout.bg; ctx.fillRect(0, 0, 480, 320);
-  for (const w of layout.widgets) { ctx.save(); try { drawWidget(w); } catch (e) { console.warn(e); } ctx.restore(); }
-  drawOverlay();
+  ctx.fillStyle = lay.bg; ctx.fillRect(0, 0, 480, 320);
+  for (const w of lay.widgets) { ctx.save(); try { drawWidget(w); } catch (e) { console.warn(e); } ctx.restore(); }
 }
+function draw() { paint(layout); drawOverlay(); }
 
 // ------------------------------------------------------ selection overlay
 const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
@@ -367,7 +503,9 @@ function selectInput(w, key, options) {
   for (const [v, label] of options) s.append(el("option", {value: v, textContent: label, selected: v === w[key]}));
   return bind(s, w, key);
 }
-const FONT_LABELS = {sans: "Sans (Roboto)", mono: "Mono (DejaVu)"};
+const FONT_LABELS = {sans: "Sans bold", plain: "Sans regular", light: "Sans light", condensed: "Condensed bold",
+                     serif: "Serif bold", mono: "Monospace"};
+function checkInput(w, key) { return bind(el("input", {type: "checkbox", checked: w[key]}), w, key, i => i.checked); }
 function fontInput(w) { return selectInput(w, "font", META.fonts.map(f => [f, FONT_LABELS[f] || f])); }
 
 function syncGeometry() {
@@ -378,9 +516,11 @@ function syncGeometry() {
 
 function describe(w) {
   if (w.type === "text") return w.text;
-  if (w.type === "bar" || w.type === "ring") return META.percents[w.metric][0];
+  if ("metric" in w) return META.percents[w.metric][0];
   if (w.type === "list") return META.sources[w.source];
-  if (w.type === "rect") return w.color;
+  if (w.type === "spark") return META.series[w.series];
+  if (w.type === "line") return w.direction + (w.dash ? ", dashed" : "");
+  if (w.type === "rect" || w.type === "ellipse") return w.color;
   return "";
 }
 
@@ -456,6 +596,45 @@ function renderPanel() {
       p.append(field("Size", numberInput(w, "size")));
       p.append(field("Names", colorInput(w, "color")));
       p.append(field("Counts", colorInput(w, "color2")));
+      p.append(field("Numbered", checkInput(w, "numbered")));
+    } else if (w.type === "line") {
+      p.append(field("Direction", selectInput(w, "direction", [["horizontal", "Across"], ["vertical", "Up and down"],
+                                                                ["down", "Diagonal ↘"], ["up", "Diagonal ↗"]])));
+      p.append(field("Color", colorInput(w, "color")));
+      p.append(field("Thickness", numberInput(w, "thickness")));
+      p.append(field("Dashes", numberInput(w, "dash")));
+      p.append(el("p", {class: "note", textContent: "Dashes sets the dash length in pixels; 0 draws a solid line. The line runs through the middle of its box."}));
+    } else if (w.type === "ellipse") {
+      p.append(field("Fill", el("div", {class: "pair"}, checkInput(w, "filled"), colorInput(w, "color"))));
+      p.append(field("Outline", el("div", {class: "pair"}, colorInput(w, "outline"), numberInput(w, "outline_w"))));
+      p.append(el("p", {class: "note", textContent: "Outline width 0 means no outline."}));
+    } else if (w.type === "gauge") {
+      p.append(field("Shows", selectInput(w, "metric", Object.entries(META.percents).map(([k, v]) => [k, v[0]]))));
+      p.append(field("Shape", selectInput(w, "style", [["half", "Half circle"], ["wide", "Three-quarter"]])));
+      p.append(field("Fill", colorInput(w, "color")));
+      p.append(field("Track", colorInput(w, "track")));
+      p.append(field("Thickness", numberInput(w, "thickness")));
+      p.append(field("Value", el("div", {class: "pair"}, checkInput(w, "show_value"), colorInput(w, "text_color"))));
+    } else if (w.type === "meter") {
+      p.append(field("Shows", selectInput(w, "metric", Object.entries(META.percents).map(([k, v]) => [k, v[0]]))));
+      p.append(field("Segments", numberInput(w, "segments")));
+      p.append(field("Gap", numberInput(w, "gap")));
+      p.append(field("Upright", checkInput(w, "vertical")));
+      p.append(field("Fill", colorInput(w, "color")));
+      p.append(field("Hot", el("div", {class: "pair"}, colorInput(w, "color2"), numberInput(w, "hot_at"))));
+      p.append(field("Track", colorInput(w, "track")));
+      p.append(el("p", {class: "note", textContent: "Segments past the Hot percentage use the Hot color. Upright fills from the bottom."}));
+    } else if (w.type === "spark") {
+      p.append(field("Shows", selectInput(w, "series", Object.entries(META.series))));
+      p.append(field("Line", colorInput(w, "color")));
+      p.append(field("Thickness", numberInput(w, "thickness")));
+      p.append(field("Fill under", el("div", {class: "pair"}, checkInput(w, "filled"), colorInput(w, "fill"))));
+    } else if (w.type === "clock") {
+      p.append(field("Face", colorInput(w, "face")));
+      p.append(field("Ticks", colorInput(w, "ticks")));
+      p.append(field("Hour hand", colorInput(w, "hands")));
+      p.append(field("Minute hand", colorInput(w, "accent")));
+      p.append(el("p", {class: "note", textContent: "Shows sample time here; the LCD shows the real time."}));
     }
     p.append(el("div", {class: "btns"},
       el("button", {textContent: "Forward", title: "Draw on top of the next item", onclick: () => moveSel(1)}),
@@ -486,8 +665,37 @@ function renderLayers() {   // the item list at the bottom of the panel, topmost
   box.append(ol); holder.replaceWith(box);
 }
 
+// ------------------------------------------------------------ templates
+function openTemplates() {
+  const grid = $("tplgrid"); grid.replaceChildren();
+  const keep = ctx;
+  for (const tpl of [...META.templates, BLANK]) {
+    const c = el("canvas", {width: 480, height: 320});
+    ctx = c.getContext("2d");
+    try { paint(tpl); } finally { ctx = keep; }
+    const b = el("button", {class: "tpl", title: `${tpl.widgets.length} items`, onclick: () => useTemplate(tpl)},
+                 c, el("span", {textContent: tpl === BLANK ? "Blank" : tpl.name}));
+    grid.append(b);
+  }
+  $("tplmodal").hidden = false;
+  grid.querySelector("button").focus();
+}
+function closeTemplates() { $("tplmodal").hidden = true; }
+function useTemplate(tpl) {
+  const name = layout.name;
+  layout = clone(tpl);
+  // a saved screen keeps its own name; a new one takes the template's
+  if (sid) layout.name = name;
+  $("name").value = layout.name;
+  sel = -1; closeTemplates(); commit(); draw(); renderPanel();
+}
+$("templates").onclick = openTemplates;
+$("tplclose").onclick = closeTemplates;
+$("tplmodal").addEventListener("pointerdown", ev => { if (ev.target === $("tplmodal")) closeTemplates(); });
+
 // -------------------------------------------------------------- keyboard
 document.addEventListener("keydown", ev => {
+  if (!$("tplmodal").hidden) { if (ev.key === "Escape") closeTemplates(); return; }
   const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
   const mod = ev.ctrlKey || ev.metaKey;
   if (mod && ev.key.toLowerCase() === "s") { ev.preventDefault(); save(false); return; }
@@ -536,12 +744,12 @@ window.addEventListener("beforeunload", ev => { if (snap !== saved) { ev.prevent
   const r = await fetch("/api/screen-meta");
   if (r.status === 401) { location.href = "/"; return; }
   META = await r.json();
-  try {
-    await Promise.all(META.fonts.map(async f => {
-      const face = new FontFace("lcd-" + f, `url(/fonts/${f}.ttf)`);
-      document.fonts.add(await face.load());
-    }));
-  } catch (e) { setMsg("The Pi's fonts didn't load; text may look a little different here", "bad"); }
+  const loaded = await Promise.allSettled(META.fonts.map(async f => {
+    const face = new FontFace("lcd-" + f, `url(/fonts/${f}.ttf)`);
+    document.fonts.add(await face.load());
+  }));
+  if (loaded.some(r => r.status === "rejected"))
+    setMsg("Some of the Pi's fonts didn't load; text may look a little different here", "bad");
 
   if (sid) {
     const s = await fetch("/api/screens/" + encodeURIComponent(sid));
@@ -553,8 +761,13 @@ window.addEventListener("beforeunload", ev => { if (snap !== saved) { ev.prevent
   $("name").value = layout.name;
 
   const tools = $("tools");
-  for (const t of ["text", "rect", "bar", "ring", "chart", "list"])
-    tools.append(el("button", {textContent: "+ " + NAMES[t], title: HELP[t], onclick: () => addWidget(t)}));
+  tools.replaceChildren();
+  for (const [heading, types] of GROUPS) {
+    tools.append(el("div", {class: "h", textContent: heading}));
+    for (const t of types)
+      tools.append(el("button", {textContent: "+ " + NAMES[t], title: HELP[t], onclick: () => addWidget(t)}));
+  }
   draw(); renderPanel(); updateButtons();
+  if (!sid) openTemplates();
 })();
 </script></body></html>
