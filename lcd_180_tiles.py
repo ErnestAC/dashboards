@@ -110,7 +110,7 @@ def tile(draw, box, col, label, value, vfont, sub=None):
     draw.rectangle(box, fill=col)
     draw.text((x0 + 10, y0 + 8), fit(draw, label, font_label, x1 - x0 - 20), fill=(255, 255, 255, 190),
               font=font_label)
-    draw.text((x0 + 10, y1 - 8 - (16 if sub else 0)), fit(draw, value, vfont, x1 - x0 - 20),
+    draw.text((x0 + 10, y1 - 8 - (22 if sub else 0)), fit(draw, value, vfont, x1 - x0 - 20),
               fill=WHITE, font=vfont, anchor="ls")
     if sub:
         draw.text((x0 + 10, y1 - 8), fit(draw, sub, font_small, x1 - x0 - 20), fill=(255, 255, 255, 200),
