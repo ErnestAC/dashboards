@@ -48,7 +48,8 @@ If you've already set the screen up yourself (for example with the maker's
 
 On the web page, click **+ New screen** under *My screens*. The editor opens with a
 gallery of templates (Overview, Big number, System gauges, Clock, Dial, Top lists,
-Terminal, Paper, Rings, Equalizer, Night, Split, Headline, Ops, Mosaic, or Blank); pick one as a starting point. **Templates** in the editor's
+Terminal, Paper, Rings, Equalizer, Night, Split, Headline, Ops, Mosaic, Sunset,
+Blueprint, Health lights, Heat, Leaderboard, or Blank); pick one as a starting point. **Templates** in the editor's
 top bar brings the gallery back (Undo restores what you had).
 
 - **Add** with the buttons on the left:
