@@ -48,13 +48,16 @@ If you've already set the screen up yourself (for example with the maker's
 
 On the web page, click **+ New screen** under *My screens*. The editor opens with a
 gallery of templates (Overview, Big number, System gauges, Clock, Dial, Top lists,
-Terminal, Paper, Rings, Equalizer, Night, Split, Headline, Ops, or Blank); pick one as a starting point. **Templates** in the editor's
+Terminal, Paper, Rings, Equalizer, Night, Split, Headline, Ops, Mosaic, or Blank); pick one as a starting point. **Templates** in the editor's
 top bar brings the gallery back (Undo restores what you had).
 
 - **Add** with the buttons on the left:
-  - *text and shapes*: text (six fonts), boxes, circles and ovals, solid or dashed lines;
-  - *live data*: bars, segmented meters, rings, half or three-quarter gauges, a 24-hour
-    bar chart, a 24-hour line chart, top/latest lists (optionally numbered) and an analog clock.
+  - *text and shapes*: text (six fonts), boxes, circles and ovals, solid or dashed lines,
+    colour gradients and patterns (dots, grid, lines, checks);
+  - *live data*: bars, segmented meters, rings, half or three-quarter gauges, waffle grids,
+    alert lights that change colour past a threshold, a 24-hour bar chart, line chart and
+    heat strip, today's answers (blocked/forwarded/cached) as a donut or bar, top/latest
+    lists (optionally numbered), ranked bars and an analog clock.
 - **Drag** to move, drag a handle to resize, arrow keys nudge (Shift for 10 px).
 - **Text** can include live values: pick one from *Insert a live value…* or type
   `{time}`, `{day}`, `{blocked_pct}`, `{queries}`, `{queries_hour}`, `{temp}`, `{load}`,

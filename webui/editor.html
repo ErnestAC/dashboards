@@ -104,9 +104,11 @@ const cv = $("cv"), overlay = $("overlay");
 let ctx = cv.getContext("2d");      // swapped while template thumbnails are drawn
 const NAMES = {text: "Text", rect: "Box", ellipse: "Ellipse", line: "Line", bar: "Bar", meter: "Meter",
                ring: "Ring", gauge: "Gauge", chart: "24 h chart", spark: "24 h line", list: "List",
-               clock: "Clock"};
-const GROUPS = [["Text & shapes", ["text", "rect", "ellipse", "line"]],
-                ["Live data", ["bar", "meter", "ring", "gauge", "chart", "spark", "list", "clock"]]];
+               clock: "Clock", gradient: "Gradient", pattern: "Pattern", indicator: "Indicator",
+               waffle: "Waffle", heat: "Heat strip", answers: "Answers", bars: "Ranked bars"};
+const GROUPS = [["Text & shapes", ["text", "rect", "ellipse", "line", "gradient", "pattern"]],
+                ["Live data", ["bar", "meter", "ring", "gauge", "waffle", "indicator", "chart", "spark", "heat",
+                               "answers", "list", "bars", "clock"]]];
 const HELP = {
   text: "Type text; values in {braces} are filled in live on the screen.",
   rect: "A filled panel. Put it under other items to group them.",
@@ -120,6 +122,13 @@ const HELP = {
   gauge: "A percentage on a half or three-quarter dial.",
   spark: "A line through the last 24 hours, one point per hour.",
   clock: "An analog clock with hour and minute hands.",
+  gradient: "A box shaded from one colour to another; good for backgrounds and headers.",
+  pattern: "Texture: dots, a grid, lines or a checkerboard. Put it under other items.",
+  indicator: "A light that changes to its alert colour when a value reaches a threshold.",
+  waffle: "A grid of squares; the share that's lit is the percentage.",
+  heat: "The last 24 hours as a strip of cells, darker to brighter with the number of queries.",
+  answers: "Today's queries split into blocked, forwarded, from cache and other, as a donut or a bar.",
+  bars: "Top domains or clients with a bar behind each name, sized by its count.",
 };
 const BLANK = {name: "My screen", bg: "#0b0d12", widgets: []};
 let META, layout, sid = new URLSearchParams(location.search).get("id");
@@ -201,6 +210,23 @@ function seriesOf(hours, kind) {
   return hours.map(h => h[0]);
 }
 function tracePath(pts) { ctx.beginPath(); pts.forEach(([px, py], i) => i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)); }
+const hex2 = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+function mix(c1, c2, t) {       // as mix() in lcd_screen.py
+  const a = hex2(c1), b = hex2(c2);
+  return `rgb(${a.map((v, i) => rnd(v + (b[i] - v) * t)).join(",")})`;
+}
+function cells(length, n, gap) {
+  const size = (length - gap * (n - 1)) / n;
+  return Array.from({length: n}, (_, i) => [rnd(i * (size + gap)), rnd(i * (size + gap) + size) - 1]);
+}
+function centerText(s, cx, cy, size, color) {   // PIL anchor "mm": centred between ascender and descender
+  ctx.font = fontCss("sans", size); ctx.fillStyle = color;
+  ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+  const m = ctx.measureText(s);
+  const asc = m.fontBoundingBoxAscent != null ? m.fontBoundingBoxAscent : size * 0.93;
+  const desc = m.fontBoundingBoxDescent != null ? m.fontBoundingBoxDescent : size * 0.24;
+  ctx.fillText(s, cx, cy + (asc - desc) / 2);
+}
 function sampleTime() { const m = /(\d+):(\d+)/.exec(metricText("time")) || [0, 10, 10]; return [+m[1], +m[2]]; }
 
 function drawWidget(w) {
@@ -336,6 +362,84 @@ function drawWidget(w) {
     }
     const d = Math.max(2, side / 16);
     ctx.fillStyle = w.hands; ctx.beginPath(); ctx.arc(cx, cy, d / 2, 0, 2 * Math.PI); ctx.fill();
+  } else if (t === "gradient") {
+    const n = w.direction === "down" ? hh : ww;
+    for (let i = 0; i < n; i++) {
+      ctx.fillStyle = mix(w.color, w.color2, n > 1 ? i / (n - 1) : 0);
+      if (w.direction === "down") ctx.fillRect(x, y + i, ww, 1); else ctx.fillRect(x + i, y, 1, hh);
+    }
+  } else if (t === "pattern") {
+    const sp = w.spacing, sz = w.size;
+    ctx.fillStyle = w.color;
+    const box = (bx, by, bw, bh) => {            // clipped to the widget
+      const x0 = Math.max(bx, x), y0 = Math.max(by, y), x1 = Math.min(bx + bw, x + ww), y1 = Math.min(by + bh, y + hh);
+      if (x1 > x0 && y1 > y0) ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    };
+    if (w.kind === "dots") { for (let j = 0; j < hh; j += sp) for (let i = 0; i < ww; i += sp) box(x + i, y + j, sz, sz); }
+    else if (w.kind === "lines") { for (let j = 0; j < hh; j += sp) box(x, y + j, ww, sz); }
+    else if (w.kind === "grid") {
+      for (let j = 0; j < hh; j += sp) box(x, y + j, ww, sz);
+      for (let i = 0; i < ww; i += sp) box(x + i, y, sz, hh);
+    } else {
+      const nr = Math.floor((hh + sp - 1) / sp), nc = Math.floor((ww + sp - 1) / sp);
+      for (let j = 0; j < nr; j++) for (let i = j % 2; i < nc; i += 2) box(x + i * sp, y + j * sp, sp, sp);
+    }
+  } else if (t === "indicator") {
+    const col = META.percents[w.metric][1] >= w.threshold ? w.color2 : w.color;
+    if (w.shape === "dot") {
+      ctx.fillStyle = col; ctx.beginPath(); ctx.ellipse(x + ww / 2, y + hh / 2, ww / 2, hh / 2, 0, 0, 2 * Math.PI); ctx.fill();
+    } else rounded(x, y, ww, hh, Math.floor(Math.min(ww, hh) / 5), col);
+  } else if (t === "waffle") {
+    const rows = w.rows, cols = w.cols, lit = rnd(rows * cols * pctOf(w.metric) / 100);
+    cells(hh, rows, w.gap).forEach(([y0, y1], j) => cells(ww, cols, w.gap).forEach(([x0, x1], i) => {
+      if (x1 < x0 || y1 < y0) return;
+      ctx.fillStyle = j * cols + i < lit ? w.color : w.track;
+      ctx.fillRect(x + x0, y + y0, x1 - x0 + 1, y1 - y0 + 1);
+    }));
+  } else if (t === "heat") {
+    const vals = seriesOf(META.sample.hourly, w.series), top = Math.max(...vals) || 1;
+    cells(ww, 24, w.gap).forEach(([x0, x1], i) => {
+      if (x1 < x0) return;
+      ctx.fillStyle = mix(w.track, w.color, vals[i] / top); ctx.fillRect(x + x0, y, x1 - x0 + 1, hh);
+    });
+  } else if (t === "answers") {
+    const parts = META.sample.answers, keys = Object.keys(META.answers), cols = [w.color, w.color2, w.color3, w.color4];
+    const total = keys.reduce((a, k) => a + parts[k], 0);
+    if (w.style === "bar") {
+      let px = x, acc = 0;
+      keys.forEach((k, i) => {
+        acc += parts[k];
+        const end = total ? rnd(x + ww * acc / total) : x;
+        if (end > px) { ctx.fillStyle = cols[i]; ctx.fillRect(px, y, end - px, hh); }
+        px = Math.max(px, end);
+      });
+      return;
+    }
+    const side = Math.min(ww, hh);
+    const bx = x + Math.floor((ww - side) / 2), by = y + Math.floor((hh - side) / 2);
+    const th = Math.max(1, Math.min(w.thickness, Math.floor(side / 2)));
+    const cx = bx + side / 2, cy = by + side / 2, r = side / 2 - th / 2;
+    ctx.lineWidth = th; ctx.lineCap = "butt";
+    let start = -90;
+    keys.forEach((k, i) => {
+      const sweep = total ? 360 * parts[k] / total : 0;
+      if (sweep > 0) { ctx.strokeStyle = cols[i]; ctx.beginPath(); ctx.arc(cx, cy, r, rad(start), rad(start + sweep)); ctx.stroke(); }
+      start += sweep;
+    });
+    if (w.show_value) centerText(metricText("queries"), cx, cy, Math.max(6, rnd(side * 0.16)), w.text_color);
+  } else if (t === "bars") {
+    const lh = rnd(w.size * 1.9);
+    const rows = META.sample.lists[w.source].slice(0, Math.max(1, Math.floor(hh / lh)));
+    const top = Math.max(0, ...rows.map(r => r[1] || 0)) || 1;
+    rows.forEach(([label, n], i) => {
+      const ly = y + i * lh, bw = rnd(ww * (n || 0) / top);
+      if (bw > 0) rounded(x, ly, bw, lh - 3, 3, w.color);
+      ctx.font = fontCss(w.font, w.size);
+      const ty = ly + rnd(w.size * 0.36) - 1, c = (n || 0).toLocaleString("en-US");
+      ctx.fillStyle = w.color2; textAt(c, x + ww - 6, ty, "right");
+      const room = ww - ctx.measureText(c).width - 20;
+      ctx.fillStyle = w.text_color; textAt(fit(String(label), room), x + 6, ty, "left");
+    });
   }
 }
 function paint(lay) {
@@ -517,8 +621,11 @@ function syncGeometry() {
 function describe(w) {
   if (w.type === "text") return w.text;
   if ("metric" in w) return META.percents[w.metric][0];
-  if (w.type === "list") return META.sources[w.source];
-  if (w.type === "spark") return META.series[w.series];
+  if ("source" in w) return META.sources[w.source];
+  if ("series" in w) return META.series[w.series];
+  if (w.type === "gradient") return `${w.color} → ${w.color2}`;
+  if (w.type === "pattern") return w.kind;
+  if (w.type === "answers") return "Today's answers, " + (w.style === "bar" ? "bar" : "donut");
   if (w.type === "line") return w.direction + (w.dash ? ", dashed" : "");
   if (w.type === "rect" || w.type === "ellipse") return w.color;
   return "";
@@ -635,6 +742,50 @@ function renderPanel() {
       p.append(field("Hour hand", colorInput(w, "hands")));
       p.append(field("Minute hand", colorInput(w, "accent")));
       p.append(el("p", {class: "note", textContent: "Shows sample time here; the LCD shows the real time."}));
+    } else if (w.type === "gradient") {
+      p.append(field("From", colorInput(w, "color")));
+      p.append(field("To", colorInput(w, "color2")));
+      p.append(field("Direction", selectInput(w, "direction", [["down", "Top to bottom"], ["right", "Left to right"]])));
+    } else if (w.type === "pattern") {
+      p.append(field("Pattern", selectInput(w, "kind", [["dots", "Dots"], ["grid", "Grid"], ["lines", "Lines"], ["checks", "Checkerboard"]])));
+      p.append(field("Color", colorInput(w, "color")));
+      p.append(field("Spacing", numberInput(w, "spacing")));
+      p.append(field("Size", numberInput(w, "size")));
+      p.append(el("p", {class: "note", textContent: "Size is the dot size or line thickness; a checkerboard's squares are as big as the spacing."}));
+    } else if (w.type === "indicator") {
+      p.append(field("Watches", selectInput(w, "metric", Object.entries(META.percents).map(([k, v]) => [k, v[0]]))));
+      p.append(field("Alert at %", numberInput(w, "threshold")));
+      p.append(field("Shape", selectInput(w, "shape", [["dot", "Dot"], ["square", "Square"]])));
+      p.append(field("Normal", colorInput(w, "color")));
+      p.append(field("Alert", colorInput(w, "color2")));
+      p.append(el("p", {class: "note", textContent: "Temperature counts on a 0–85 °C scale, so 80% is 68 °C."}));
+    } else if (w.type === "waffle") {
+      p.append(field("Shows", selectInput(w, "metric", Object.entries(META.percents).map(([k, v]) => [k, v[0]]))));
+      p.append(field("Rows", numberInput(w, "rows")));
+      p.append(field("Columns", numberInput(w, "cols")));
+      p.append(field("Gap", numberInput(w, "gap")));
+      p.append(field("Lit", colorInput(w, "color")));
+      p.append(field("Unlit", colorInput(w, "track")));
+    } else if (w.type === "heat") {
+      p.append(field("Shows", selectInput(w, "series", Object.entries(META.series))));
+      p.append(field("Gap", numberInput(w, "gap")));
+      p.append(field("Busy", colorInput(w, "color")));
+      p.append(field("Quiet", colorInput(w, "track")));
+    } else if (w.type === "answers") {
+      const style = selectInput(w, "style", [["donut", "Donut"], ["bar", "Stacked bar"]]), done = style.onchange;
+      style.onchange = () => { done(); renderPanel(); };      // donut-only fields come and go
+      p.append(field("Style", style));
+      if (w.style === "donut") p.append(field("Thickness", numberInput(w, "thickness")));
+      ["color", "color2", "color3", "color4"].forEach((k, i) => p.append(field(Object.values(META.answers)[i], colorInput(w, k))));
+      if (w.style === "donut")
+        p.append(field("Total", el("div", {class: "pair"}, checkInput(w, "show_value"), colorInput(w, "text_color"))));
+    } else if (w.type === "bars") {
+      p.append(field("Shows", selectInput(w, "source", META.types.bars.source[2].map(k => [k, META.sources[k]]))));
+      p.append(field("Font", fontInput(w)));
+      p.append(field("Size", numberInput(w, "size")));
+      p.append(field("Bars", colorInput(w, "color")));
+      p.append(field("Names", colorInput(w, "text_color")));
+      p.append(field("Counts", colorInput(w, "color2")));
     }
     p.append(el("div", {class: "btns"},
       el("button", {textContent: "Forward", title: "Draw on top of the next item", onclick: () => moveSel(1)}),

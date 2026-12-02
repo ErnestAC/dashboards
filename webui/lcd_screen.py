@@ -144,7 +144,26 @@ def get_uptime():
 # database answers change slowly: reuse them for STATS_TTL seconds
 get_stats = _every(STATS_TTL, get_stats)
 get_hourly = _every(STATS_TTL, get_hourly)
+# Pi-hole statuses for an answer that came from upstream or from the cache
+FORWARDED, CACHED = "status IN (2)", "status IN (3,14)"
+
+
+def get_answers():
+    """Today's queries by how they were answered: {blocked, forwarded, cached, other}."""
+    try:
+        (n, b, f, c), = _query(
+            f"SELECT COUNT(*), SUM(CASE WHEN {BLOCKED} THEN 1 ELSE 0 END),"
+            f" SUM(CASE WHEN {FORWARDED} THEN 1 ELSE 0 END), SUM(CASE WHEN {CACHED} THEN 1 ELSE 0 END)"
+            f" FROM queries WHERE timestamp >= {TODAY}")
+        b, f, c = b or 0, f or 0, c or 0
+        return {"blocked": b, "forwarded": f, "cached": c, "other": max(0, (n or 0) - b - f - c)}
+    except Exception as e:
+        print("answers:", e)
+        return {k: 0 for k in screens.ANSWERS}
+
+
 get_list = _every(STATS_TTL, get_list)
+get_answers = _every(STATS_TTL, get_answers)
 get_ip = _every(300, get_ip)
 
 
@@ -259,6 +278,18 @@ def gauge_geometry(x, y, ww, hh, style):
         return x + ww / 2, y + (hh - r * k) / 2 + r, r, 135.0, 270.0
     r = min(ww / 2, hh)                       # 180°, flat side down
     return x + ww / 2, y + (hh - r) / 2 + r, r, 180.0, 180.0
+
+
+def mix(c1, c2, t):
+    """The colour t of the way from c1 to c2 (both "#rrggbb"), as an RGB tuple."""
+    a, b = rgb(c1), rgb(c2)
+    return tuple(rnd(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
+def cells(start, length, n, gap):
+    """[(first, last)] pixel offsets of n equal cells with gaps, rounded like the editor."""
+    size = (length - gap * (n - 1)) / n
+    return [(rnd(i * (size + gap)), rnd(i * (size + gap) + size) - 1) for i in range(n)]
 
 
 def draw_widget(draw, w, text_vals, pct_vals):
@@ -398,6 +429,98 @@ def draw_widget(draw, w, text_vals, pct_vals):
         d = max(2, side / 16)
         draw.ellipse((rnd(cx - d / 2), rnd(cy - d / 2), rnd(cx + d / 2) - 1, rnd(cy + d / 2) - 1),
                      fill=rgb(w["hands"]))
+    elif t == "gradient":
+        n = hh if w["direction"] == "down" else ww
+        for i in range(n):
+            col = mix(w["color"], w["color2"], i / (n - 1) if n > 1 else 0)
+            if w["direction"] == "down":
+                draw.rectangle((x, y + i, x + ww - 1, y + i), fill=col)
+            else:
+                draw.rectangle((x + i, y, x + i, y + hh - 1), fill=col)
+    elif t == "pattern":
+        sp, sz, col, kind = w["spacing"], w["size"], rgb(w["color"]), w["kind"]
+        def box(bx, by, bw, bh):              # clipped to the widget
+            x0, y0 = max(bx, x), max(by, y)
+            x1, y1 = min(bx + bw, x + ww), min(by + bh, y + hh)
+            if x1 > x0 and y1 > y0:
+                draw.rectangle((x0, y0, x1 - 1, y1 - 1), fill=col)
+        if kind == "dots":
+            for j in range(0, hh, sp):
+                for i in range(0, ww, sp):
+                    box(x + i, y + j, sz, sz)
+        elif kind == "lines":
+            for j in range(0, hh, sp):
+                box(x, y + j, ww, sz)
+        elif kind == "grid":
+            for j in range(0, hh, sp):
+                box(x, y + j, ww, sz)
+            for i in range(0, ww, sp):
+                box(x + i, y, sz, hh)
+        else:                                 # checks: every other square of side spacing
+            for j in range(0, (hh + sp - 1) // sp):
+                for i in range(j % 2, (ww + sp - 1) // sp, 2):
+                    box(x + i * sp, y + j * sp, sp, sp)
+    elif t == "indicator":
+        col = rgb(w["color2"] if pct_vals[w["metric"]] >= w["threshold"] else w["color"])
+        if w["shape"] == "dot":
+            draw.ellipse((x, y, x + ww - 1, y + hh - 1), fill=col)
+        else:
+            rounded(draw, x, y, ww, hh, min(ww, hh) // 5, fill=col)
+    elif t == "waffle":
+        rows, cols = w["rows"], w["cols"]
+        lit = rnd(rows * cols * max(0.0, min(100.0, pct_vals[w["metric"]])) / 100)
+        for j, (y0, y1) in enumerate(cells(y, hh, rows, w["gap"])):
+            for i, (x0, x1) in enumerate(cells(x, ww, cols, w["gap"])):
+                if x1 >= x0 and y1 >= y0:
+                    draw.rectangle((x + x0, y + y0, x + x1, y + y1),
+                                   fill=rgb(w["color"] if j * cols + i < lit else w["track"]))
+    elif t == "heat":
+        vals = series(get_hourly(), w["series"])
+        top = max(vals) or 1
+        for v, (x0, x1) in zip(vals, cells(x, ww, 24, w["gap"])):
+            if x1 >= x0:
+                draw.rectangle((x + x0, y, x + x1, y + hh - 1), fill=mix(w["track"], w["color"], v / top))
+    elif t == "answers":
+        parts = get_answers()
+        total = sum(parts.values())
+        cols = [w["color"], w["color2"], w["color3"], w["color4"]]
+        if w["style"] == "bar":
+            px, acc = x, 0
+            for k, col in zip(screens.ANSWERS, cols):
+                acc += parts[k]
+                end = rnd(x + ww * acc / total) if total else x
+                if end > px:
+                    draw.rectangle((px, y, end - 1, y + hh - 1), fill=rgb(col))
+                px = max(px, end)
+            return
+        side = min(ww, hh)
+        bx, by = x + (ww - side) // 2, y + (hh - side) // 2
+        th = max(1, min(w["thickness"], side // 2))
+        box = (bx, by, bx + side - 1, by + side - 1)
+        start = -90.0
+        for k, col in zip(screens.ANSWERS, cols):
+            sweep = 360 * parts[k] / total if total else 0
+            if sweep > 0:
+                draw.arc(box, start, start + sweep, fill=rgb(col), width=th)
+            start += sweep
+        if w["show_value"]:
+            draw.text((bx + side / 2, by + side / 2), text_vals.get("queries", ""), fill=rgb(w["text_color"]),
+                      font=font("sans", max(6, rnd(side * 0.16))), anchor="mm")
+    elif t == "bars":
+        f = font(w["font"], w["size"])
+        lh = rnd(w["size"] * 1.9)
+        rows = get_list(w["source"])[:max(1, hh // lh)]
+        top = max((n or 0 for _, n in rows), default=0) or 1
+        for i, (label, n) in enumerate(rows):
+            ly = y + i * lh
+            bw = rnd(ww * (n or 0) / top)
+            if bw > 0:
+                rounded(draw, x, ly, bw, lh - 3, 3, fill=rgb(w["color"]))
+            ty = ly + rnd(w["size"] * 0.36) - 1
+            c = f"{n or 0:,}"
+            draw.text((x + ww - 6, ty), c, fill=rgb(w["color2"]), font=f, anchor="ra")
+            draw.text((x + 6, ty), fit(str(label), f, ww - f.getlength(c) - 20), fill=rgb(w["text_color"]),
+                      font=f, anchor="la")
 
 
 def render(layout):

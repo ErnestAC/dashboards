@@ -89,11 +89,15 @@ SOURCES = {
     "top_clients":  "Top clients today",
 }
 
+# The parts of today's queries an "answers" widget splits them into: key -> label
+ANSWERS = {"blocked": "Blocked", "forwarded": "Forwarded", "cached": "From cache", "other": "Other"}
+
 # Sample data so the editor shows something realistic
 SAMPLE_HOURLY = [(310, 60), (200, 41), (160, 35), (150, 30), (170, 39), (380, 90), (820, 190),
                  (1300, 320), (1500, 360), (1400, 330), (1300, 310), (1400, 345), (1500, 370),
                  (1380, 330), (1300, 300), (1400, 350), (1600, 390), (1800, 440), (1900, 470),
                  (1880, 455), (1760, 430), (1500, 360), (1000, 240), (560, 130)]
+SAMPLE_ANSWERS = {"blocked": 7196, "forwarded": 11300, "cached": 11185, "other": 0}
 SAMPLE_LISTS = {
     "last_blocked": [("ads.doubleclick.net", None), ("telemetry.microsoft.com", None),
                      ("graph.facebook.com", None), ("app-measurement.com", None),
@@ -170,12 +174,47 @@ TYPES = {
         "face": ("color", "#171b23"), "ticks": ("color", "#8a93a3"),
         "hands": ("color", "#e6e8ec"), "accent": ("color", "#ef5350"),
     },
+    "gradient": {
+        "color": ("color", "#1d3550"), "color2": ("color", "#0b0d12"),
+        "direction": ("enum", "down", ("down", "right")),
+    },
+    "pattern": {
+        "kind": ("enum", "dots", ("dots", "grid", "lines", "checks")), "color": ("color", "#1f2430"),
+        "spacing": ("int", 12, 2, 80), "size": ("int", 2, 1, 40),
+    },
+    "indicator": {
+        "metric": ("enum", "temp", tuple(PERCENTS)), "threshold": ("int", 80, 0, 100),
+        "shape": ("enum", "dot", ("dot", "square")),
+        "color": ("color", "#66bb6a"), "color2": ("color", "#ef5350"),
+    },
+    "waffle": {
+        "metric": ("enum", "blocked_pct", tuple(PERCENTS)), "rows": ("int", 10, 1, 20),
+        "cols": ("int", 10, 1, 40), "gap": ("int", 2, 0, 20),
+        "color": ("color", "#ef5350"), "track": ("color", "#2a3040"),
+    },
+    "heat": {
+        "series": ("enum", "total", tuple(SERIES)), "gap": ("int", 2, 0, 20),
+        "color": ("color", "#ffb74d"), "track": ("color", "#1f2430"),
+    },
+    "answers": {
+        "style": ("enum", "donut", ("donut", "bar")), "thickness": ("int", 18, 1, 80),
+        "color": ("color", "#ef5350"), "color2": ("color", "#42a5f5"),
+        "color3": ("color", "#26c6aa"), "color4": ("color", "#6e7684"),
+        "show_value": ("bool", True), "text_color": ("color", "#e6e8ec"),
+    },
+    "bars": {
+        "source": ("enum", "top_blocked", tuple(k for k in SOURCES if k != "last_blocked")),
+        "font": ("enum", "sans", _FACES), "size": ("int", 13, 6, 40),
+        "color": ("color", "#3a1c22"), "text_color": ("color", "#e6e8ec"), "color2": ("color", "#8a93a3"),
+    },
 }
 GEOMETRY = {"x": ("int", 0, -WIDTH, 2 * WIDTH), "y": ("int", 0, -HEIGHT, 2 * HEIGHT),
             "w": ("int", 100, 1, 2 * WIDTH), "h": ("int", 40, 1, 2 * HEIGHT)}
 DEFAULT_SIZE = {"rect": (160, 90), "text": (200, 30), "bar": (200, 14), "ring": (100, 100),
                 "chart": (300, 90), "list": (240, 120), "line": (200, 8), "ellipse": (100, 100),
-                "gauge": (160, 90), "meter": (200, 20), "spark": (300, 80), "clock": (120, 120)}
+                "gauge": (160, 90), "meter": (200, 20), "spark": (300, 80), "clock": (120, 120),
+                "gradient": (200, 120), "pattern": (200, 120), "indicator": (20, 20), "waffle": (120, 120),
+                "heat": (300, 24), "answers": (120, 120), "bars": (260, 120)}
 
 STARTER = {
     "name": "Overview", "bg": "#0b0d12",
@@ -207,7 +246,7 @@ STARTER = {
 
 
 
-def _t(kind, x, y, w, h, **props):
+def _t(kind, x, y, w, h, /, **props):
     return {"type": kind, "x": x, "y": y, "w": w, "h": h, **props}
 
 
@@ -407,6 +446,24 @@ TEMPLATES = [
         _t("text", 280, 222, 180, 12, text="TOP CLIENTS", size=10, color=DIM),
         _t("list", 280, 238, 180, 70, source="top_clients", font="condensed", size=12),
     ]},
+    {"name": "Mosaic", "bg": "#0b0d12", "widgets": [
+        _t("gradient", 0, 0, 480, 64, color="#1d3550", color2="#0b0d12"),
+        _t("pattern", 0, 0, 480, 64, kind="dots", color="#24405f", spacing=8, size=1),
+        _t("text", 16, 12, 260, 26, text="{host}", size=22),
+        _t("text", 264, 16, 200, 18, text="{day} · {time}", size=15, color=DIM, align="right"),
+        _t("indicator", 16, 44, 10, 10, metric="temp", threshold=80),
+        _t("text", 32, 41, 300, 14, text="{temp} · CPU {cpu} · up {uptime}", size=12, color=DIM),
+        _t("waffle", 16, 76, 120, 120, metric="blocked_pct"),
+        _t("text", 16, 204, 120, 26, text="{blocked_pct}", size=22, color=RED, align="center"),
+        _t("text", 16, 232, 120, 12, text="BLOCKED", size=10, color=DIM, align="center"),
+        _t("answers", 152, 76, 120, 120, thickness=16),
+        _t("text", 152, 206, 120, 18, text="{allowed} allowed", size=13, align="center"),
+        _t("text", 152, 232, 120, 12, text="ANSWERS TODAY", size=10, color=DIM, align="center"),
+        _t("bars", 288, 76, 176, 156, source="top_blocked", font="condensed", size=12),
+        _t("text", 16, 252, 300, 12, text="QUERIES · LAST 24 HOURS (BLOCKED BELOW)", size=10, color=DIM),
+        _t("heat", 16, 268, 448, 22, series="total"),
+        _t("heat", 16, 294, 448, 10, series="blocked", color=RED),
+    ]},
 ]
 
 def _clean(spec, value):
@@ -463,10 +520,10 @@ def meta():
         "width": WIDTH, "height": HEIGHT, "max_widgets": MAX_WIDGETS,
         "metrics": {k: list(v) for k, v in METRICS.items()},
         "percents": {k: list(v) for k, v in PERCENTS.items()},
-        "sources": SOURCES, "series": SERIES, "fonts": list(FONTS),
+        "sources": SOURCES, "series": SERIES, "answers": ANSWERS, "fonts": list(FONTS),
         "types": {t: {k: list(spec) for k, spec in props.items()} for t, props in TYPES.items()},
         "new": {t: new_widget(t) for t in TYPES},
-        "sample": {"hourly": SAMPLE_HOURLY, "lists": SAMPLE_LISTS},
+        "sample": {"hourly": SAMPLE_HOURLY, "lists": SAMPLE_LISTS, "answers": SAMPLE_ANSWERS},
         "starter": sanitize(STARTER),
         "templates": [sanitize(t) for t in TEMPLATES],
     }
