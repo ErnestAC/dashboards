@@ -1,7 +1,7 @@
 # Pi-hole LCD dashboards
 
 Live Pi-hole stats on a 3.5" 480×320 SPI screen (the common ILI9486 "LCD35" boards
-that plug onto the Pi's GPIO header), with a small web page to pick from 53 designs
+that plug onto the Pi's GPIO header), with a small web page to pick from 54 designs
 or draw your own in a built-in screen editor.
 
 ## Install
@@ -48,7 +48,7 @@ If you've already set the screen up yourself (for example with the maker's
 
 On the web page, click **+ New screen** under *My screens*. The editor opens with a
 gallery of templates (Overview, Big number, System gauges, Clock, Dial, Top lists,
-Terminal, Paper, or Blank); pick one as a starting point. **Templates** in the editor's
+Terminal, Paper, Rings, Equalizer, Night, Split, Headline, Ops, or Blank); pick one as a starting point. **Templates** in the editor's
 top bar brings the gallery back (Undo restores what you had).
 
 - **Add** with the buttons on the left:
